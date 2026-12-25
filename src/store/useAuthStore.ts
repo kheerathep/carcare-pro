@@ -41,10 +41,12 @@ interface AuthState {
   session: Session | null;
   isLoading: boolean;
   isPinVerified: boolean;
+  isRecoverySession: boolean;
 
   setSession: (session: Session | null) => void;
   setUser: (user: User | null) => void;
   setPinVerified: (status: boolean) => void;
+  clearRecoverySession: () => void;
   signOut: () => Promise<void>;
   initializeAuth: () => Promise<void>;
 }
@@ -56,6 +58,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   session: null,
   isLoading: true,
   isPinVerified: false,
+  isRecoverySession: false,
 
   setSession: (session: Session | null) =>
     set({
@@ -71,11 +74,12 @@ export const useAuthStore = create<AuthState>((set) => ({
 
       return { isPinVerified: Boolean(verifiedUserId) };
     }),
+  clearRecoverySession: () => set({ isRecoverySession: false }),
 
   signOut: async () => {
     await supabase.auth.signOut();
     setStoredPinVerifiedUserId(null);
-    set({ user: null, session: null, isPinVerified: false });
+    set({ user: null, session: null, isPinVerified: false, isRecoverySession: false });
   },
 
   initializeAuth: async () => {
@@ -95,10 +99,11 @@ export const useAuthStore = create<AuthState>((set) => ({
         setStoredPinVerifiedUserId(null);
       }
 
-      set(() => ({
+      set((state) => ({
         session,
         user: session?.user ?? null,
         isPinVerified: resolvePinVerifiedStatus(session),
+        isRecoverySession: state.isRecoverySession,
         isLoading: false,
       }));
     }
@@ -106,15 +111,21 @@ export const useAuthStore = create<AuthState>((set) => ({
     if (!authSubscriptionInitialized) {
       authSubscriptionInitialized = true;
 
-      supabase.auth.onAuthStateChange((_event, changedSession) => {
+      supabase.auth.onAuthStateChange((event, changedSession) => {
         if (!changedSession) {
           setStoredPinVerifiedUserId(null);
         }
 
-        set(() => ({
+        set((state) => ({
           session: changedSession,
           user: changedSession?.user ?? null,
           isPinVerified: resolvePinVerifiedStatus(changedSession),
+          isRecoverySession:
+            event === 'PASSWORD_RECOVERY'
+              ? true
+              : !changedSession
+                ? false
+                : state.isRecoverySession,
           isLoading: false,
         }));
       });

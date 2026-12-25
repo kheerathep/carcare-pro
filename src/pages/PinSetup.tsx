@@ -2,19 +2,30 @@ import { useState, useEffect } from 'react';
 import { Menu, Lock, ShieldCheck, Delete, ArrowRight, ArrowLeft, RotateCcw, Sun, Moon } from 'lucide-react';
 import Logo from '../components/ui/Logo';
 import toast from 'react-hot-toast';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useAuthStore } from '../store/useAuthStore';
 import { useAppStore } from '../store/useAppStore';
-import { hashPin, isValidPin, saveProfilePinHash, setStoredPinHash, getProfilePinHash } from '../utils/pin';
+import {
+  hashPinForUser,
+  isValidPin,
+  saveProfilePinHash,
+  setStoredPinHash,
+  getProfilePinHash,
+  verifyPinHash,
+} from '../utils/pin';
 import { usePinKeypad } from '../hooks/usePinKeypad';
 
 export default function PinSetup() {
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams] = useSearchParams();
   const { theme, toggleTheme } = useAppStore();
   const session = useAuthStore((state) => state.session);
   const setPinVerified = useAuthStore((state) => state.setPinVerified);
+  const isRecoverySession = useAuthStore((state) => state.isRecoverySession);
+  const clearRecoverySession = useAuthStore((state) => state.clearRecoverySession);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const isResetMode = searchParams.get('mode') === 'reset' || isRecoverySession;
 
   const [mode, setMode] = useState<'setup' | 'verify'>('setup');
   const [isLoadingCheck, setIsLoadingCheck] = useState(true);
@@ -28,7 +39,16 @@ export default function PinSetup() {
 
   useEffect(() => {
     async function checkExistingPin() {
-      if (!session?.user?.id) return;
+      if (!session?.user?.id) {
+        setIsLoadingCheck(false);
+        return;
+      }
+      if (isResetMode) {
+        setMode('setup');
+        setStep(1);
+        setIsLoadingCheck(false);
+        return;
+      }
       try {
         const hash = await getProfilePinHash(session.user.id);
         if (hash) {
@@ -41,8 +61,8 @@ export default function PinSetup() {
         setIsLoadingCheck(false);
       }
     }
-    checkExistingPin();
-  }, [session?.user?.id]);
+    void checkExistingPin();
+  }, [session?.user?.id, isResetMode]);
 
   const { pin, setPin, handleNumberClick, handleBackspace } = usePinKeypad({
     isDisabled: isSubmitting || isLoadingCheck,
@@ -85,9 +105,17 @@ export default function PinSetup() {
 
     try {
       setIsSubmitting(true);
-      const inputHash = await hashPin(pin);
+      const { valid, needsUpgrade } = await verifyPinHash(session.user.id, pin, dbPinHash);
 
-      if (inputHash === dbPinHash) {
+      if (valid) {
+        if (needsUpgrade) {
+          const upgradedHash = await hashPinForUser(session.user.id, pin);
+          await saveProfilePinHash(session.user.id, upgradedHash);
+          setStoredPinHash(session.user.id, upgradedHash);
+        } else {
+          setStoredPinHash(session.user.id, dbPinHash);
+        }
+
         // ถ้ารหัสเดิมถูก เช็คว่ามาจากการกด "เปลี่ยน PIN" จากหน้า Settings หรือไม่
         if (location.state?.action === 'change') {
           toast.success('รหัสเก่าถูกต้อง กรุณาตั้งรหัสใหม่');
@@ -95,7 +123,6 @@ export default function PinSetup() {
           setStep(1);
           setPin('');
         } else {
-          setStoredPinHash(session.user.id, inputHash);
           setPinVerified(true);
           toast.success('ยินดีต้อนรับกลับ');
           navigate('/dashboard', { replace: true });
@@ -104,7 +131,7 @@ export default function PinSetup() {
         toast.error('รหัส PIN ไม่ถูกต้อง');
         setPin('');
       }
-    } catch (error) {
+    } catch {
       toast.error('เกิดข้อผิดพลาดในการตรวจสอบ');
     } finally {
       setIsSubmitting(false);
@@ -130,16 +157,18 @@ export default function PinSetup() {
 
     try {
       setIsSubmitting(true);
-      const pinHash = await hashPin(pin);
+      const pinHash = await hashPinForUser(userId, pin);
       await saveProfilePinHash(userId, pinHash);
       setStoredPinHash(userId, pinHash);
+      clearRecoverySession();
 
       setPinVerified(true);
       toast.success('ตั้งค่ารหัส PIN สำเร็จ!');
       navigate('/dashboard', { replace: true });
-    } catch (error: any) {
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'โปรดตรวจสอบฐานข้อมูลหรือ RLS';
       console.error('Failed to save PIN:', error);
-      toast.error(`บันทึกไม่สำเร็จ: ${error.message || 'โปรดตรวจสอบฐานข้อมูลหรือ RLS'}`);
+      toast.error(`บันทึกไม่สำเร็จ: ${msg}`);
     } finally {
       setIsSubmitting(false);
     }

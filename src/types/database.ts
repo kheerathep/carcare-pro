@@ -1,3 +1,25 @@
+export type UserRole = 'user' | 'admin' | 'mechanic';
+
+export type RepairStatus = 'pending' | 'in_progress' | 'completed';
+
+export type AppointmentStatus = 'scheduled' | 'completed' | 'cancelled';
+
+export type NotificationType = 'urgent' | 'warning' | 'info' | 'maintenance' | 'system';
+
+export type RepairCategoryId =
+  | 'engine'
+  | 'brakes'
+  | 'tires'
+  | 'oil'
+  | 'battery'
+  | 'air'
+  | 'body'
+  | 'electric'
+  | 'suspension'
+  | 'transmission'
+  | 'checkup'
+  | 'other';
+
 export interface Database {
   public: {
     Tables: {
@@ -8,8 +30,9 @@ export interface Database {
           full_name: string | null;
           phone_number: string | null;
           avatar_url: string | null;
-          role: 'user' | 'admin' | 'mechanic';
+          role: UserRole;
           created_at: string;
+          updated_at: string | null;
         };
       };
       cars: {
@@ -36,10 +59,13 @@ export interface Database {
           car_id: string;
           title: string;
           description: string | null;
+          category: RepairCategoryId | string;
+          shop_name: string | null;
           repair_date: string;
           cost: number;
-          status: 'pending' | 'in_progress' | 'completed';
+          status: RepairStatus;
           mileage: number | null;
+          receipt_url: string | null;
           created_at: string;
         };
       };
@@ -51,7 +77,7 @@ export interface Database {
           title: string;
           appointment_date: string;
           location: string | null;
-          status: 'scheduled' | 'completed' | 'cancelled';
+          status: AppointmentStatus;
           mileage: number | null;
           created_at: string;
         };
@@ -62,7 +88,7 @@ export interface Database {
           user_id: string;
           title: string;
           message: string;
-          type: 'urgent' | 'warning' | 'info' | 'maintenance' | 'system';
+          type: NotificationType;
           is_read: boolean;
           related_car_id: string | null;
           created_at: string;
@@ -97,8 +123,9 @@ export interface Database {
 
 export type Profile = Database['public']['Tables']['profiles']['Row'];
 export type Car = Database['public']['Tables']['cars']['Row'];
-export type Repair = Database['public']['Tables']['repairs']['Row'] & { cars?: Car };
-export type Appointment = Database['public']['Tables']['appointments']['Row'] & { cars?: Car };
-export type Notification = Database['public']['Tables']['notifications']['Row'] & { cars?: Car };
+export type CarSummary = Pick<Car, 'id' | 'brand' | 'model' | 'plate_number'> & Partial<Pick<Car, 'image_url' | 'year' | 'color'>>;
+export type Repair = Database['public']['Tables']['repairs']['Row'] & { cars?: CarSummary | null };
+export type Appointment = Database['public']['Tables']['appointments']['Row'] & { cars?: CarSummary | null };
+export type Notification = Database['public']['Tables']['notifications']['Row'] & { cars?: CarSummary | null };
 export type FuelLog = Database['public']['Tables']['fuel_logs']['Row'];
 export type CarDocument = Database['public']['Tables']['car_documents']['Row'];

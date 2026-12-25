@@ -1,50 +1,48 @@
 import { useEffect } from 'react';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'react-hot-toast';
+import { queryClient } from './lib/queryClient';
 import AppRouter from './routes/AppRouter';
 import { useAppStore } from './store/useAppStore';
 
 function App() {
-  // 1. ดึงค่า theme จาก Store มาใช้งาน
   const theme = useAppStore((state) => state.theme);
 
-  // 2. ใช้ useEffect เพื่อคอยดูว่าถ้าค่า theme เปลี่ยน ให้ไปแก้ Class ที่ <html>
   useEffect(() => {
     const root = document.documentElement;
-    
-    // เพิ่ม setTimeout เพื่อหน่วงเวลาการเปลี่ยน Class (เช่น 300ms = 0.3 วินาที)
-    const timer = setTimeout(() => {
-      if (theme === 'dark') {
-        root.classList.add('dark');
-      } else {
-        root.classList.remove('dark');
-      }
-    }, 100);
-
-    // Cleanup function: ล้าง timer เก่าทิ้งถ้ามีการเปลี่ยนค่าใหม่เข้ามาก่อนครบเวลา
-    return () => clearTimeout(timer);
-  }, [theme]); // ทำงานทุกครั้งที่ค่า theme เปลี่ยน
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, [theme]);
 
   return (
-    <>
-      {/* Router หลักของแอป */}
+    <QueryClientProvider client={queryClient}>
       <AppRouter />
-      
-      {/* ตัวแจ้งเตือน Toast (วางไว้ตรงนี้เพื่อให้แสดงผลทับทุกหน้า) */}
-      <Toaster 
-        position="top-center" 
+      <Toaster
+        position="top-center"
         toastOptions={{
+          duration: 3200,
           style: {
-            background: '#333',
-            color: '#fff',
+            borderRadius: '14px',
+            background: theme === 'dark' ? '#1e293b' : '#0f172a',
+            color: '#f8fafc',
+            fontSize: '14px',
+            fontWeight: 500,
+            padding: '12px 16px',
+            boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.35)',
           },
           success: {
-            duration: 3000,
+            iconTheme: { primary: '#10b981', secondary: '#ffffff' },
+          },
+          error: {
+            iconTheme: { primary: '#ef4444', secondary: '#ffffff' },
           },
         }}
       />
-    </>
+    </QueryClientProvider>
   );
 }
-
 
 export default App;

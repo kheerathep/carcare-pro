@@ -36,7 +36,7 @@ export default function ForgotPin() {
 
       // ส่งคำสั่ง Reset Password ไปยัง Supabase (เพื่อใช้ยืนยันตัวตนก่อนตั้ง PIN ใหม่)
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${window.location.origin}/pin-setup`,
+        redirectTo: `${window.location.origin}/pin-setup?mode=reset`,
       });
 
       if (error) throw error;
@@ -44,8 +44,9 @@ export default function ForgotPin() {
       setStep(2);
       setCountdown(60); // เริ่มนับเวลาถอยหลัง 60 วินาทีใหม่
       toast.success('ส่งลิงก์รีเซ็ตสำเร็จ!');
-    } catch (error: any) {
-      toast.error(error.message || 'เกิดข้อผิดพลาดในการส่งอีเมล');
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'เกิดข้อผิดพลาดในการส่งอีเมล';
+      toast.error(msg);
     } finally {
       setIsLoading(false);
     }

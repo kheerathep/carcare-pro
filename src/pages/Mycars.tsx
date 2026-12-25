@@ -1,795 +1,604 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  CalendarClock,
   Camera,
   CarFront,
-  CheckCircle2,
   Edit3,
   Eye,
   Gauge,
-  Image as ImageIcon,
   Plus,
   Search,
-  Save,
-  Shield,
+  ShieldAlert,
   Trash2,
-  Wrench,
-  X,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useNavigate } from 'react-router-dom';
-import { supabase } from '../lib/supabase';
+import ConfirmDialog from '../components/ui/ConfirmDialog';
+import EmptyState from '../components/ui/EmptyState';
+import Modal from '../components/ui/Modal';
+import { StatusBadge } from '../components/ui/StatusBadge';
+import {
+  useCars,
+  useCreateCar,
+  useDeleteCar,
+  useRepairs,
+  useUpdateCar,
+} from '../hooks/useCarCareData';
+import { uploadToBucket } from '../services/api';
 import { useAuthStore } from '../store/useAuthStore';
+import type { Car, Repair } from '../types/database';
+import {
+  DEFAULT_CAR_IMAGE,
+  formatMileage,
+  getDaysUntil,
+} from '../utils/formatters';
 
-type CarRecord = {
-  id: string;
-  user_id: string;
+type StatusFilter = 'all' | 'normal' | 'warning' | 'repairing';
+
+type CarFormState = {
   brand: string;
   model: string;
   plate_number: string;
-  year: number;
-  color?: string | null;
-  image_url: string | null;
-  mileage?: number | null;
-  created_at?: string | null;
-};
-
-type RepairRecord = {
-  id: string;
-  car_id: string;
-  status: 'pending' | 'in_progress' | 'completed';
-};
-
-type NewCarForm = {
-  brand: string;
-  model: string;
-  plate_number: string;
-  year: number;
+  year: string;
   color: string;
   mileage: string;
   image_url: string;
+  tax_expiry_date: string;
+  insurance_expiry_date: string;
+  insurance_company: string;
 };
 
-type ModalMode = 'create' | 'edit';
-
-const DEFAULT_CAR_IMAGE =
-  'https://images.unsplash.com/photo-1492144534655-ae79c964c9d7?auto=format&fit=crop&q=80&w=1200';
-
-const initialFormState: NewCarForm = {
+const emptyForm: CarFormState = {
   brand: '',
   model: '',
   plate_number: '',
-  year: new Date().getFullYear(),
+  year: String(new Date().getFullYear()),
   color: '',
   mileage: '',
   image_url: '',
+  tax_expiry_date: '',
+  insurance_expiry_date: '',
+  insurance_company: '',
 };
 
-function getVehicleStatus(car: CarRecord, repairs: RepairRecord[]) {
-  const isUnderRepair = repairs.some(
-    (repair) => repair.car_id === car.id && (repair.status === 'in_progress' || repair.status === 'pending'),
+function getCarHealth(car: Car, repairs: Repair[]) {
+  const isRepairing = repairs.some(
+    (r) => r.car_id === car.id && (r.status === 'in_progress' || r.status === 'pending'),
   );
-
-  if (isUnderRepair) {
-    return {
-      label: 'กำลังซ่อม',
-      tone: 'repairing' as const,
-      icon: Wrench,
-      badgeClass:
-        'bg-blue-500/10 text-blue-600 ring-1 ring-inset ring-blue-500/20 dark:text-blue-400',
-      accentClass: 'group-hover:border-blue-500/40',
-      buttonClass:
-        'bg-blue-500 text-white hover:bg-blue-600 shadow-lg shadow-blue-500/20',
-    };
+  if (isRepairing) {
+    return { tone: 'repairing' as const, label: 'กำลังซ่อม', variant: 'info' as const };
   }
-
-  const mileage = Number(car.mileage || 0);
-
-  if (mileage >= 80000) {
-    return {
-      label: 'ควรตรวจเช็กระยะ',
-      tone: 'warning' as const,
-      icon: AlertTriangle,
-      badgeClass:
-        'bg-amber-500/10 text-amber-600 ring-1 ring-inset ring-amber-500/20 dark:text-amber-400',
-      accentClass: 'group-hover:border-amber-500/40',
-      buttonClass:
-        'bg-amber-500 text-slate-950 hover:bg-amber-400 shadow-lg shadow-amber-500/20',
-    };
+  if ((car.mileage ?? 0) >= 80000) {
+    return { tone: 'warning' as const, label: 'ควรเช็กระยะ', variant: 'warning' as const };
   }
-
-  return {
-    label: 'สถานะปกติ',
-    tone: 'normal' as const,
-    icon: CheckCircle2,
-    badgeClass:
-      'bg-emerald-500/10 text-emerald-600 ring-1 ring-inset ring-emerald-500/20 dark:text-emerald-400',
-    accentClass: 'group-hover:border-primary-500/40',
-    buttonClass:
-      'bg-slate-900 text-white hover:bg-slate-700 dark:bg-primary-600 dark:hover:bg-primary-500 shadow-lg shadow-primary-500/20',
-  };
-}
-
-function formatMileage(value?: number | null) {
-  if (typeof value !== 'number' || Number.isNaN(value) || value <= 0) {
-    return 'ยังไม่ระบุ';
-  }
-  return `${new Intl.NumberFormat('th-TH').format(value)} กม.`;
-}
-
-function formatUpdatedAt(value?: string | null) {
-  if (!value) return 'ยังไม่มีข้อมูล';
-  return new Date(value).toLocaleDateString('th-TH', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
-}
-
-async function getCarsByUserId(userId: string) {
-  const { data, error } = await supabase
-    .from('cars')
-    .select('*')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false });
-
-  if (error) throw error;
-  return (data as CarRecord[]) || [];
-}
-
-async function getRepairsByUserId(userId: string) {
-  const { data, error } = await supabase
-    .from('repairs')
-    .select('id, car_id, status')
-    .eq('user_id', userId);
-  if (error) throw error;
-  return (data as RepairRecord[]) || [];
+  return { tone: 'normal' as const, label: 'สถานะปกติ', variant: 'success' as const };
 }
 
 export default function MyCars() {
-  const session = useAuthStore((state) => state.session);
+  const userId = useAuthStore((state) => state.session?.user?.id);
   const navigate = useNavigate();
-  const [cars, setCars] = useState<CarRecord[]>([]);
-  const [repairs, setRepairs] = useState<RepairRecord[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [modalMode, setModalMode] = useState<ModalMode>('create');
-  const [editingCarId, setEditingCarId] = useState<string | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const { data: cars = [], isLoading } = useCars();
+  const { data: repairs = [] } = useRepairs();
+  const createCarMutation = useCreateCar();
+  const updateCarMutation = useUpdateCar();
+  const deleteCarMutation = useDeleteCar();
+
   const [searchQuery, setSearchQuery] = useState('');
-  const [newCar, setNewCar] = useState<NewCarForm>(initialFormState);
-  const [selectedImageName, setSelectedImageName] = useState('');
-  const [selectedFile, setSelectedFile] = useState<File | null>(null); // ✅ อยู่ใน component
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingCar, setEditingCar] = useState<Car | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Car | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
 
-  const loadData = async () => {
-    const userId = session?.user?.id;
-    if (!userId) return;
+  const [form, setForm] = useState<CarFormState>(emptyForm);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-    try {
-      setIsLoading(true);
-      const [carsData, repairsData] = await Promise.all([
-        getCarsByUserId(userId),
-        getRepairsByUserId(userId),
-      ]);
-      setCars(carsData);
-      setRepairs(repairsData);
-    } catch (error) {
-      console.error('Failed to fetch data:', error);
-      toast.error('โหลดข้อมูลรถและประวัติซ่อมไม่สำเร็จ');
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  const counts = useMemo(() => {
+    return cars.reduce(
+      (acc, car) => {
+        const health = getCarHealth(car, repairs);
+        acc[health.tone] += 1;
+        return acc;
+      },
+      { normal: 0, warning: 0, repairing: 0 },
+    );
+  }, [cars, repairs]);
 
-  useEffect(() => {
-    void loadData();
-  }, [session?.user?.id]);
-
-  const resetModalState = () => {
-    setNewCar(initialFormState);
-    setSelectedImageName('');
-    setSelectedFile(null);
-    setEditingCarId(null);
-    setModalMode('create');
-  };
+  const filteredCars = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return cars.filter((car) => {
+      const health = getCarHealth(car, repairs);
+      if (statusFilter !== 'all' && health.tone !== statusFilter) return false;
+      if (!q) return true;
+      return [car.brand, car.model, car.plate_number, car.color]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q));
+    });
+  }, [cars, repairs, searchQuery, statusFilter]);
 
   const openCreateModal = () => {
-    resetModalState();
+    setEditingCar(null);
+    setForm(emptyForm);
+    setSelectedFile(null);
+    setPreviewUrl(null);
     setIsModalOpen(true);
   };
 
-  const openEditModal = (car: CarRecord) => {
-    setModalMode('edit');
-    setEditingCarId(car.id);
-    setSelectedImageName('');
-    setSelectedFile(null);
-    setNewCar({
+  const openEditModal = (car: Car) => {
+    setEditingCar(car);
+    setForm({
       brand: car.brand,
       model: car.model,
       plate_number: car.plate_number,
-      year: car.year,
+      year: car.year ? String(car.year) : '',
       color: car.color || '',
       mileage: car.mileage ? String(car.mileage) : '',
       image_url: car.image_url || '',
+      tax_expiry_date: car.tax_expiry_date || '',
+      insurance_expiry_date: car.insurance_expiry_date || '',
+      insurance_company: car.insurance_company || '',
     });
+    setSelectedFile(null);
+    setPreviewUrl(car.image_url || null);
     setIsModalOpen(true);
   };
 
   const closeModal = () => {
     setIsModalOpen(false);
-    resetModalState();
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
+    setEditingCar(null);
+    setSelectedFile(null);
+    setPreviewUrl(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const filteredCars = cars.filter((car) => {
-    const keyword = searchQuery.trim().toLowerCase();
-    if (!keyword) return true;
-    return [car.brand, car.model, car.plate_number]
-      .filter(Boolean)
-      .some((value) => value.toLowerCase().includes(keyword));
-  });
-
-  const carStats = useMemo(() => {
-    return cars.reduce(
-      (stats, car) => {
-        const status = getVehicleStatus(car, repairs);
-        if (status.tone === 'normal') stats.normal++;
-        if (status.tone === 'warning') stats.attention++;
-        if (status.tone === 'repairing') stats.repairing++;
-        if (car.image_url) stats.withImages++;
-        return stats;
-      },
-      { normal: 0, attention: 0, repairing: 0, withImages: 0 },
-    );
-  }, [cars, repairs]);
-
-  // ✅ handleImageSelect — เก็บ file ไว้ preview และอัปโหลดตอน submit
-  const handleImageSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
     if (!file) return;
-
-    if (!file.type.startsWith('image/')) {
-      toast.error('กรุณาเลือกไฟล์รูปภาพเท่านั้น');
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error('ขนาดไฟล์ต้องไม่เกิน 10MB');
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      toast.error('รูปภาพต้องมีขนาดไม่เกิน 5MB');
-      return;
-    }
-
-    const previewUrl = URL.createObjectURL(file);
-    setNewCar((current) => ({ ...current, image_url: previewUrl }));
-    setSelectedImageName(file.name);
-    setSelectedFile(file); // เก็บ file ไว้ upload ตอน submit
+    setSelectedFile(file);
+    setPreviewUrl(URL.createObjectURL(file));
   };
 
-  const handleCarSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!session?.user?.id) return;
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!userId) return;
+    if (!form.brand.trim() || !form.model.trim() || !form.plate_number.trim()) {
+      toast.error('กรุณากรอกยี่ห้อ รุ่น และทะเบียนรถ');
+      return;
+    }
 
     try {
-      setIsSaving(true);
-
-      if (modalMode === 'edit' && !editingCarId) {
-        throw new Error('ไม่พบรถที่ต้องการแก้ไข');
-      }
-
-      let imageUrl: string | null = modalMode === 'edit' ? newCar.image_url || null : null;
+      setIsUploading(true);
+      let imageUrl = form.image_url || null;
 
       if (selectedFile) {
-        const fileExt = selectedFile.name.split('.').pop();
-        const fileName = `${session.user.id}/${Date.now()}.${fileExt}`;
-
-        const { error: uploadError } = await supabase.storage
-          .from('car-images')
-          .upload(fileName, selectedFile);
-
-        if (uploadError) throw uploadError;
-
-        const { data: urlData } = supabase.storage
-          .from('car-images')
-          .getPublicUrl(fileName);
-
-        imageUrl = urlData.publicUrl;
+        imageUrl = await uploadToBucket('car-images', userId, selectedFile, {
+          maxSizeMB: 0.7,
+          maxWidthOrHeight: 1400,
+        });
       }
 
       const payload = {
-        brand: newCar.brand.trim(),
-        model: newCar.model.trim(),
-        plate_number: newCar.plate_number.trim(),
-        year: Number(newCar.year),
-        color: newCar.color.trim() || null,
-        mileage: Number(newCar.mileage) || 0,
+        brand: form.brand.trim(),
+        model: form.model.trim(),
+        plate_number: form.plate_number.trim(),
+        year: form.year ? Number(form.year) : null,
+        color: form.color.trim() || null,
+        mileage: form.mileage ? Number(form.mileage) : null,
         image_url: imageUrl,
+        tax_expiry_date: form.tax_expiry_date || null,
+        insurance_expiry_date: form.insurance_expiry_date || null,
+        insurance_company: form.insurance_company.trim() || null,
       };
 
-      const query =
-        modalMode === 'edit'
-          ? supabase.from('cars').update(payload).eq('id', editingCarId).eq('user_id', session.user.id)
-          : supabase.from('cars').insert([{ ...payload, user_id: session.user.id }]);
-
-      const { error } = await query;
-      if (error) throw error;
-
-      toast.success(modalMode === 'edit' ? 'บันทึกการแก้ไขเรียบร้อยแล้ว' : 'เพิ่มรถเรียบร้อยแล้ว');
+      if (editingCar) {
+        await updateCarMutation.mutateAsync({ carId: editingCar.id, payload });
+        toast.success('อัปเดตข้อมูลรถเรียบร้อยแล้ว');
+      } else {
+        await createCarMutation.mutateAsync(payload);
+        toast.success('เพิ่มรถยนต์ใหม่เรียบร้อยแล้ว');
+      }
       closeModal();
-      void loadData();
     } catch (error) {
-      console.error('Failed to submit car:', error);
-      const message = error instanceof Error ? error.message : null;
-      toast.error(
-        message || (modalMode === 'edit' ? 'บันทึกการแก้ไขไม่สำเร็จ' : 'เพิ่มรถไม่สำเร็จ'),
-      );
+      console.error(error);
+      toast.error('บันทึกข้อมูลรถไม่สำเร็จ');
     } finally {
-      setIsSaving(false);
+      setIsUploading(false);
     }
   };
 
-  const handleDeleteCar = async (car: CarRecord) => {
-    if (!session?.user?.id) return;
-
-    const shouldDelete = window.confirm(`ต้องการลบรถ ${car.brand} ${car.model} ใช่หรือไม่?`);
-    if (!shouldDelete) return;
-
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
     try {
-      setDeletingId(car.id);
-
-      const { error } = await supabase
-        .from('cars')
-        .delete()
-        .eq('id', car.id)
-        .eq('user_id', session.user.id);
-
-      if (error) throw error;
-
-      toast.success('ลบรถเรียบร้อย');
-      void loadData();
-    } catch (error) {
-      console.error('Failed to delete car:', error);
-      toast.error('ลบรถไม่สำเร็จ');
-    } finally {
-      setDeletingId(null);
+      await deleteCarMutation.mutateAsync(deleteTarget.id);
+      toast.success('ลบรถยนต์เรียบร้อยแล้ว');
+      setDeleteTarget(null);
+    } catch {
+      toast.error('ไม่สามารถลบรถยนต์ได้');
     }
   };
 
-  const handleOpenCarDetail = (car: CarRecord) => {
-    navigate(`/my-cars/${car.id}`);
-  };
-
-  const handleOpenRepairForm = (car: CarRecord) => {
-    navigate('/repairs', {
-      state: {
-        openCreateModal: true,
-        carId: car.id,
-      },
-    });
-  };
-
-  if (isLoading) {
-    return (
-      <div className="flex min-h-[320px] items-center justify-center rounded-3xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800">
-        <div className="h-12 w-12 animate-spin rounded-full border-b-2 border-primary-600" />
-      </div>
-    );
-  }
+  const isSaving = isUploading || createCarMutation.isPending || updateCarMutation.isPending;
 
   return (
-    <div className="mx-auto max-w-7xl space-y-8">
-      <section className="relative overflow-hidden rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-700 dark:bg-slate-800/90 md:p-8">
-        <div className="absolute inset-y-0 right-0 hidden w-1/3 bg-gradient-to-l from-primary-500/10 via-primary-500/5 to-transparent dark:block" />
-        <div className="relative flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
-          <div className="max-w-3xl">
-            <div className="mb-3 inline-flex items-center gap-2 rounded-full bg-primary-50 px-3 py-1 text-xs font-bold uppercase tracking-[0.24em] text-primary-600 dark:bg-primary-500/10 dark:text-primary-300">
-              <CarFront size={14} />
-              Vehicle Fleet
-            </div>
-            <h1 className="text-3xl font-black tracking-tight text-slate-900 dark:text-white md:text-4xl">
-              จัดการยานพาหนะ
-            </h1>
-            <p className="mt-3 max-w-2xl text-sm text-slate-600 dark:text-slate-300 md:text-base">
-              ดูแลรถทุกคันในระบบเดียว ค้นหา ตรวจสอบสถานะ และเพิ่มข้อมูลรถใหม่ได้โดยไม่หลุดจาก theme หลักของแอป
-            </p>
-          </div>
-
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-            <label className="relative min-w-[280px] max-w-full sm:min-w-[320px]">
-              <Search size={18} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder="ค้นหาทะเบียนรถ, ยี่ห้อ หรือรุ่น..."
-                className="h-12 w-full rounded-2xl border border-slate-200 bg-slate-50 pl-11 pr-4 text-sm text-slate-900 outline-none transition focus:border-primary-500 focus:ring-4 focus:ring-primary-500/10 dark:border-slate-700 dark:bg-slate-900/70 dark:text-white"
-              />
-            </label>
-
-            <button
-              type="button"
-              onClick={openCreateModal}
-              className="inline-flex h-12 items-center justify-center gap-2 rounded-2xl bg-primary-600 px-5 text-sm font-bold text-white shadow-lg shadow-primary-500/20 transition hover:bg-primary-700 active:scale-[0.99]"
-            >
-              <Plus size={18} />
-              เพิ่มรถใหม่
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-800">
-          <div className="mb-4 flex items-center justify-between">
-            <div className="rounded-xl bg-primary-50 p-3 text-primary-600 dark:bg-primary-500/10 dark:text-primary-400"><CarFront size={22} /></div>
-            <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-500 dark:bg-slate-700 dark:text-slate-300">ทั้งหมด</span>
-          </div>
-          <p className="text-sm font-medium text-slate-500 dark:text-slate-400">รถในระบบ</p>
-          <p className="mt-1 text-3xl font-black text-slate-900 dark:text-white">{cars.length}</p>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-800">
-          <div className="mb-4 flex items-center justify-between">
-            <div className="rounded-xl bg-emerald-50 p-3 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400"><CheckCircle2 size={22} /></div>
-            <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-300">พร้อมใช้งาน</span>
-          </div>
-          <p className="text-sm font-medium text-slate-500 dark:text-slate-400">สถานะปกติ</p>
-          <p className="mt-1 text-3xl font-black text-slate-900 dark:text-white">{carStats.normal}</p>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-800">
-          <div className="mb-4 flex items-center justify-between">
-            <div className="rounded-xl bg-amber-50 p-3 text-amber-600 dark:bg-amber-500/10 dark:text-amber-400"><AlertTriangle size={22} /></div>
-            <span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-600 dark:bg-amber-500/10 dark:text-amber-300">ตรวจเช็ก</span>
-          </div>
-          <p className="text-sm font-medium text-slate-500 dark:text-slate-400">ต้องติดตาม</p>
-          <p className="mt-1 text-3xl font-black text-slate-900 dark:text-white">{carStats.attention}</p>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-800">
-          <div className="mb-4 flex items-center justify-between">
-            <div className="rounded-xl bg-violet-50 p-3 text-violet-600 dark:bg-violet-500/10 dark:text-violet-400"><ImageIcon size={22} /></div>
-            <span className="rounded-full bg-violet-50 px-3 py-1 text-xs font-semibold text-violet-600 dark:bg-violet-500/10 dark:text-violet-300">พร้อมภาพ</span>
-          </div>
-          <p className="text-sm font-medium text-slate-500 dark:text-slate-400">มีรูปประกอบ</p>
-          <p className="mt-1 text-3xl font-black text-slate-900 dark:text-white">{carStats.withImages}</p>
-        </div>
-      </section>
-
-      {filteredCars.length === 0 ? (
-        <section className="rounded-[28px] border border-dashed border-slate-300 bg-white p-12 text-center dark:border-slate-700 dark:bg-slate-800">
-          <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-slate-100 text-slate-500 dark:bg-slate-700 dark:text-slate-300">
-            <CarFront size={28} />
-          </div>
-          <h2 className="text-2xl font-bold text-slate-900 dark:text-white">
-            {cars.length === 0 ? 'ยังไม่มีรถในระบบ' : 'ไม่พบรถที่ค้นหา'}
-          </h2>
-          <p className="mx-auto mt-3 max-w-xl text-sm text-slate-500 dark:text-slate-400">
-            {cars.length === 0
-              ? 'เริ่มเพิ่มรถคันแรกของคุณเพื่อใช้งานระบบติดตามการดูแลรถและประวัติการซ่อม'
-              : 'ลองเปลี่ยนคำค้นเป็นยี่ห้อ รุ่น หรือเลขทะเบียนอื่น'}
+    <div className="max-w-7xl mx-auto space-y-6 animate-[fadeIn_0.3s_ease-out]">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+            รถของฉัน ({cars.length})
+          </h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+            จัดการข้อมูลรถ เลขไมล์ วันหมดอายุภาษี และประกันภัย
           </p>
-          <button
-            type="button"
-            onClick={() => {
-              setSearchQuery('');
-              openCreateModal();
-            }}
-            className="mt-6 inline-flex h-12 items-center justify-center gap-2 rounded-2xl bg-primary-600 px-5 text-sm font-bold text-white transition hover:bg-primary-700"
-          >
-            <Plus size={18} />
-            เพิ่มรถใหม่
-          </button>
-        </section>
+        </div>
+        <button
+          type="button"
+          onClick={openCreateModal}
+          className="h-11 px-5 rounded-2xl bg-primary-600 hover:bg-primary-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-md shadow-primary-500/25 transition-all active:scale-95"
+        >
+          <Plus size={18} />
+          <span>เพิ่มรถยนต์</span>
+        </button>
+      </div>
+
+      {/* Search & Filter Bar */}
+      <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
+        <div className="relative flex-1 max-w-md">
+          <Search size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="ค้นหายี่ห้อ รุ่น หรือทะเบียนรถ..."
+            className="w-full h-11 pl-10 pr-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-white focus:ring-2 focus:ring-primary-500 outline-none shadow-sm"
+          />
+        </div>
+
+        <div className="flex gap-2 overflow-x-auto pb-1 md:pb-0 custom-scrollbar">
+          {(
+            [
+              { id: 'all', label: `ทั้งหมด (${cars.length})` },
+              { id: 'normal', label: `ปกติ (${counts.normal})` },
+              { id: 'warning', label: `ควรเช็กระยะ (${counts.warning})` },
+              { id: 'repairing', label: `กำลังซ่อม (${counts.repairing})` },
+            ] as { id: StatusFilter; label: string }[]
+          ).map((chip) => (
+            <button
+              key={chip.id}
+              type="button"
+              onClick={() => setStatusFilter(chip.id)}
+              className={`px-3.5 h-9 rounded-xl text-xs font-semibold whitespace-nowrap transition-all ${
+                statusFilter === chip.id
+                  ? 'bg-slate-900 text-white dark:bg-primary-600 shadow-sm'
+                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Vehicle Grid */}
+      {isLoading ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {[...Array(3)].map((_, i) => (
+            <div key={i} className="h-80 rounded-3xl bg-slate-200/70 dark:bg-slate-800/70 animate-pulse" />
+          ))}
+        </div>
+      ) : filteredCars.length === 0 ? (
+        <EmptyState
+          icon={CarFront}
+          title={cars.length === 0 ? 'ยังไม่มีรถยนต์ในโรงรถของคุณ' : 'ไม่พบรถยนต์ที่ค้นหา'}
+          description={
+            cars.length === 0
+              ? 'เพิ่มข้อมูลรถคันแรกเพื่อเริ่มบันทึกการซ่อม เติมน้ำมัน และแจ้งเตือนสำคัญ'
+              : 'ลองเปลี่ยนคำค้นหาหรือตัวกรองสถานะใหม่อีกครั้ง'
+          }
+          actionLabel={cars.length === 0 ? 'เพิ่มรถยนต์คันแรก' : undefined}
+          onAction={cars.length === 0 ? openCreateModal : undefined}
+        />
       ) : (
-        <section className="grid gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {filteredCars.map((car) => {
-            const status = getVehicleStatus(car, repairs);
-            const StatusIcon = status.icon;
+            const health = getCarHealth(car, repairs);
+            const taxDays = getDaysUntil(car.tax_expiry_date);
+            const insDays = getDaysUntil(car.insurance_expiry_date);
+            const hasExpiryAlert =
+              (taxDays !== null && taxDays <= 30) || (insDays !== null && insDays <= 30);
 
             return (
-              <article
+              <div
                 key={car.id}
-                className={`group overflow-hidden rounded-[28px] border border-slate-200 bg-white shadow-sm transition-all duration-300 dark:border-slate-700 dark:bg-slate-800 ${status.accentClass}`}
+                className="group bg-white dark:bg-slate-900/90 rounded-3xl border border-slate-200/80 dark:border-slate-800 overflow-hidden shadow-sm hover:shadow-lg hover:border-primary-300 dark:hover:border-primary-500/40 transition-all flex flex-col"
               >
-                <div className="flex flex-col xl:flex-row">
-                  <div className="relative aspect-[16/10] w-full overflow-hidden xl:w-[360px] xl:shrink-0">
-                    <div
-                      className="absolute inset-0 bg-cover bg-center transition-transform duration-700 group-hover:scale-105"
-                      style={{ backgroundImage: `url('${car.image_url || DEFAULT_CAR_IMAGE}')` }}
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-r from-slate-950/65 via-slate-950/20 to-transparent" />
-                    <div className="absolute left-4 top-4 inline-flex items-center gap-2 rounded-full bg-slate-950/75 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur">
-                      <CalendarClock size={14} />
-                      อัปเดตล่าสุด {formatUpdatedAt(car.created_at)}
-                    </div>
+                <div
+                  onClick={() => navigate(`/my-cars/${car.id}`)}
+                  className="aspect-[16/10] bg-slate-100 dark:bg-slate-800 relative overflow-hidden cursor-pointer"
+                >
+                  <img
+                    src={car.image_url || DEFAULT_CAR_IMAGE}
+                    alt={`${car.brand} ${car.model}`}
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/70 via-transparent to-transparent" />
+                  <div className="absolute top-3 left-3">
+                    <StatusBadge label={health.label} variant={health.variant} />
                   </div>
-
-                  <div className="flex flex-1 flex-col justify-between p-6 md:p-8">
-                    <div>
-                      <div className="mb-5 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                        <div>
-                          <h2 className="text-2xl font-black tracking-tight text-slate-900 dark:text-white">
-                            {car.brand} {car.model}
-                          </h2>
-                          <p className="mt-2 flex items-center gap-2 text-sm font-medium text-slate-500 dark:text-slate-400">
-                            <CarFront size={16} />
-                            รถส่วนบุคคล • รุ่นปี {car.year}
-                          </p>
-                        </div>
-                        <span className={`inline-flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-bold ${status.badgeClass}`}>
-                          <StatusIcon size={16} />
-                          {status.label}
-                        </span>
-                      </div>
-
-                      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-900/60">
-                          <span className="block text-[11px] font-bold uppercase tracking-[0.18em] text-slate-400">ทะเบียน</span>
-                          <span className="mt-2 block text-base font-bold text-slate-900 dark:text-white">{car.plate_number}</span>
-                        </div>
-                        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-900/60">
-                          <span className="block text-[11px] font-bold uppercase tracking-[0.18em] text-slate-400">เลขไมล์</span>
-                          <span className="mt-2 flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
-                            <Gauge size={16} className="text-slate-400" />
-                            {formatMileage(car.mileage)}
-                          </span>
-                        </div>
-                        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-900/60">
-                          <span className="block text-[11px] font-bold uppercase tracking-[0.18em] text-slate-400">ประกันภัย</span>
-                          <span className="mt-2 flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
-                            <Shield size={16} className="text-slate-400" />
-                            ยังไม่ระบุ
-                          </span>
-                        </div>
-                        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-900/60">
-                          <span className="block text-[11px] font-bold uppercase tracking-[0.18em] text-slate-400">หมายเหตุ</span>
-                          <span className="mt-2 block text-base font-bold text-slate-900 dark:text-white">
-                            {status.tone === 'warning' ? 'ใกล้ถึงรอบเช็กระยะ' : 'พร้อมใช้งาน'}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-slate-200 pt-6 dark:border-slate-700">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenCarDetail(car)}
-                        className="inline-flex h-11 items-center justify-center gap-2 rounded-2xl bg-slate-900 px-6 text-sm font-bold text-white transition hover:bg-slate-700 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200"
-                      >
-                        <Eye size={18} />
-                        รายละเอียด
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleOpenRepairForm(car)}
-                        className={`inline-flex h-11 items-center justify-center gap-2 rounded-2xl px-6 text-sm font-bold transition ${status.buttonClass}`}
-                      >
-                        <Wrench size={18} />
-                        บันทึกซ่อม
-                      </button>
-                      <div className="ml-auto flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(car)}
-                          className="inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-slate-200 bg-white text-slate-500 transition hover:border-primary-500 hover:text-primary-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-primary-500 dark:hover:text-primary-400"
-                        >
-                          <Edit3 size={18} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteCar(car)}
-                          disabled={deletingId === car.id}
-                          className="inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-red-200 bg-red-50 text-red-600 transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400 dark:hover:bg-red-500/20"
-                        >
-                          <Trash2 size={18} />
-                        </button>
-                      </div>
-                    </div>
+                  <div className="absolute bottom-3 left-3 right-3 flex items-end justify-between gap-2">
+                    <span className="px-3 py-1 rounded-xl bg-slate-950/75 text-white text-xs font-bold backdrop-blur-sm">
+                      {car.plate_number}
+                    </span>
+                    {car.year ? (
+                      <span className="px-2.5 py-1 rounded-lg bg-white/90 text-slate-900 text-xs font-semibold">
+                        ปี {car.year}
+                      </span>
+                    ) : null}
                   </div>
                 </div>
-              </article>
-            );
-          })}
-        </section>
-      )}
 
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center gap-3 border-b border-slate-200 px-6 py-4 dark:border-slate-800">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary-500/15 text-primary-600 dark:text-primary-400">
-                {modalMode === 'edit' ? <CarFront size={20} /> : <Plus size={20} />}
-              </div>
-              <div className="flex-1">
-                <h2 className="text-xl font-bold text-slate-900 dark:text-white">
-                  {modalMode === 'edit' ? 'แก้ไขข้อมูลรถ' : 'เพิ่มรถยนต์ใหม่'}
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={closeModal}
-                className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
-              >
-                <X size={20} />
-              </button>
-            </div>
-
-            <form onSubmit={handleCarSubmit} className="flex min-h-0 flex-1 flex-col">
-              <div className="flex-1 space-y-6 overflow-y-auto p-6">
-                <input
-                  ref={fileInputRef}
-                  accept="image/png,image/jpeg,image/jpg"
-                  className="hidden"
-                  type="file"
-                  onChange={handleImageSelect}
-                />
-
-                {modalMode === 'edit' ? (
-                  <div className="flex flex-col items-center gap-4">
-                    <div className="relative">
-                      <div className="h-32 w-32 overflow-hidden rounded-2xl border-2 border-primary-500/30 bg-slate-100 dark:bg-slate-800">
-                        {newCar.image_url ? (
-                          <img
-                            alt="Vehicle preview"
-                            className="h-full w-full object-cover"
-                            src={newCar.image_url}
-                          />
-                        ) : (
-                          <div className="flex h-full w-full items-center justify-center">
-                            <ImageIcon size={36} className="text-slate-400" />
-                          </div>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="absolute -bottom-2 -right-2 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-primary-600 text-white shadow-lg shadow-primary-500/20 transition hover:bg-primary-700"
-                      >
-                        <Camera size={18} />
-                      </button>
-                    </div>
-                    <div className="text-center">
-                      <p className="text-lg font-semibold text-slate-900 dark:text-white">รูปโปรไฟล์รถ</p>
-                      <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="mt-1 text-sm font-medium text-primary-600 transition hover:underline dark:text-primary-400"
-                      >
-                        {selectedImageName || 'อัปโหลดรูปภาพใหม่'}
-                      </button>
+                <div className="p-5 flex-1 flex flex-col gap-4">
+                  <div>
+                    <h3 className="text-lg font-bold text-slate-900 dark:text-white truncate">
+                      {car.brand} {car.model}
+                    </h3>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400 mt-1.5">
+                      <span className="inline-flex items-center gap-1">
+                        <Gauge size={14} className="text-primary-500" />
+                        {formatMileage(car.mileage)}
+                      </span>
+                      {car.color ? <span>สี: {car.color}</span> : null}
                     </div>
                   </div>
-                ) : (
-                  <div>
-                    <label className="mb-2 block text-sm font-medium text-slate-600 dark:text-slate-400">
-                      รูปถ่ายรถยนต์
-                    </label>
+
+                  {hasExpiryAlert ? (
+                    <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-300 text-xs font-medium">
+                      {taxDays !== null && taxDays < 0 ? (
+                        <ShieldAlert size={14} className="text-rose-500 shrink-0" />
+                      ) : (
+                        <AlertTriangle size={14} className="shrink-0" />
+                      )}
+                      <span className="truncate">
+                        ภาษีหรือประกันภัยใกล้หมดอายุ/หมดอายุแล้ว
+                      </span>
+                    </div>
+                  ) : null}
+
+                  <div className="mt-auto pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="flex w-full flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/80 p-8 text-center transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/40 dark:hover:bg-slate-800/70"
+                      onClick={() => navigate(`/my-cars/${car.id}`)}
+                      className="flex-1 h-10 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-primary-600 dark:hover:bg-primary-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
                     >
-                      {newCar.image_url ? (
-                        <img
-                          alt="Vehicle preview"
-                          className="mb-3 h-36 w-full rounded-lg object-cover"
-                          src={newCar.image_url}
-                        />
-                      ) : (
-                        <Camera size={38} className="mb-3 text-slate-400" />
-                      )}
-                      <p className="text-sm text-slate-600 dark:text-slate-300">
-                        {selectedImageName || 'คลิกเพื่ออัปโหลดรูปภาพ'}
-                      </p>
-                      <p className="mt-1 text-xs text-slate-400">PNG, JPG ขนาดไม่เกิน 5MB</p>
+                      <Eye size={15} />
+                      <span>ดูรายละเอียด</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(car)}
+                      aria-label="แก้ไข"
+                      className="h-10 w-10 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center transition-colors"
+                    >
+                      <Edit3 size={16} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(car)}
+                      aria-label="ลบ"
+                      className="h-10 w-10 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 hover:border-rose-200 dark:hover:border-rose-500/30 inline-flex items-center justify-center transition-colors"
+                    >
+                      <Trash2 size={16} />
                     </button>
                   </div>
-                )}
-
-                <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-                  <label className="flex flex-col gap-1.5">
-                    <span className="text-sm font-medium text-slate-700 dark:text-slate-300">ยี่ห้อ (Brand)</span>
-                    <input
-                      required
-                      value={newCar.brand}
-                      onChange={(event) => setNewCar((current) => ({ ...current, brand: event.target.value }))}
-                      className="h-11 rounded-lg border border-slate-200 bg-slate-50 px-3 text-slate-900 placeholder:text-slate-400 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500"
-                      placeholder="เช่น Toyota, Honda"
-                      type="text"
-                    />
-                  </label>
-
-                  <label className="flex flex-col gap-1.5">
-                    <span className="text-sm font-medium text-slate-700 dark:text-slate-300">รุ่น (Model)</span>
-                    <input
-                      required
-                      value={newCar.model}
-                      onChange={(event) => setNewCar((current) => ({ ...current, model: event.target.value }))}
-                      className="h-11 rounded-lg border border-slate-200 bg-slate-50 px-3 text-slate-900 placeholder:text-slate-400 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500"
-                      placeholder="เช่น Camry, Civic"
-                      type="text"
-                    />
-                  </label>
-
-                  <label className="flex flex-col gap-1.5">
-                    <span className="text-sm font-medium text-slate-700 dark:text-slate-300">ปีที่ผลิต</span>
-                    <input
-                      required
-                      min={1950}
-                      max={new Date().getFullYear() + 1}
-                      value={newCar.year}
-                      onChange={(event) => setNewCar((current) => ({ ...current, year: Number(event.target.value) }))}
-                      className="h-11 rounded-lg border border-slate-200 bg-slate-50 px-3 text-slate-900 placeholder:text-slate-400 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500"
-                      placeholder="เช่น 2023"
-                      type="number"
-                    />
-                  </label>
-
-                  <label className="flex flex-col gap-1.5">
-                    <span className="text-sm font-medium text-slate-700 dark:text-slate-300">ทะเบียนรถ</span>
-                    <input
-                      required
-                      value={newCar.plate_number}
-                      onChange={(event) => setNewCar((current) => ({ ...current, plate_number: event.target.value }))}
-                      className="h-11 rounded-lg border border-slate-200 bg-slate-50 px-3 text-slate-900 placeholder:text-slate-400 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500"
-                      placeholder="เช่น กก 1234"
-                      type="text"
-                    />
-                  </label>
-
-                  <label className="flex flex-col gap-1.5">
-                    <span className="text-sm font-medium text-slate-700 dark:text-slate-300">สี</span>
-                    <div className="flex h-11 items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 dark:border-slate-700 dark:bg-slate-800">
-                      <div className="h-6 w-6 rounded-full border border-slate-300 bg-slate-900 shadow-inner dark:border-slate-600" />
-                      <input
-                        value={newCar.color}
-                        onChange={(event) => setNewCar((current) => ({ ...current, color: event.target.value }))}
-                        className="flex-1 border-none bg-transparent p-0 text-slate-900 placeholder:text-slate-400 focus:border-none focus:outline-none focus:ring-0 dark:text-slate-100 dark:placeholder:text-slate-500"
-                        placeholder="เช่น ขาว, ดำ, เทา"
-                        type="text"
-                      />
-                    </div>
-                  </label>
-
-                  <label className="flex flex-col gap-1.5">
-                    <span className="text-sm font-medium text-slate-700 dark:text-slate-300">เลขไมล์ปัจจุบัน (กม.)</span>
-                    <div className="relative">
-                      <input
-                        value={newCar.mileage}
-                        onChange={(event) => setNewCar((current) => ({ ...current, mileage: event.target.value }))}
-                        className="h-11 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 pr-12 text-slate-900 placeholder:text-slate-400 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500"
-                        placeholder="เช่น 50000"
-                        type="number"
-                      />
-                      <span className="absolute right-3 top-2.5 text-sm text-slate-400">km</span>
-                    </div>
-                  </label>
                 </div>
               </div>
-
-              <div className="flex flex-col-reverse justify-end gap-3 border-t border-slate-200 bg-slate-50/80 px-6 py-4 sm:flex-row dark:border-slate-800 dark:bg-slate-800/50">
-                <button
-                  type="button"
-                  onClick={closeModal}
-                  className="rounded-lg px-6 py-2.5 font-semibold text-slate-600 transition-colors hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-700"
-                >
-                  ยกเลิก
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSaving}
-                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-primary-600 px-6 py-2.5 font-bold text-white shadow-lg shadow-primary-500/20 transition-all hover:bg-primary-700 disabled:cursor-not-allowed disabled:opacity-70"
-                >
-                  <Save size={16} />
-                  {isSaving ? 'กำลังบันทึก...' : modalMode === 'edit' ? 'บันทึกการแก้ไข' : 'บันทึกข้อมูล'}
-                </button>
-              </div>
-            </form>
-          </div>
+            );
+          })}
         </div>
       )}
+
+      {/* Create / Edit Modal */}
+      <Modal
+        isOpen={isModalOpen}
+        onClose={closeModal}
+        title={editingCar ? 'แก้ไขข้อมูลรถยนต์' : 'เพิ่มรถยนต์ใหม่'}
+        subtitle="กรอกรายละเอียดหลักของรถ ระบบจะช่วยบีบอัดรูปให้อัตโนมัติ"
+        maxWidthClass="max-w-xl"
+        footer={
+          <div className="flex gap-3">
+            <button
+              type="button"
+              onClick={closeModal}
+              className="flex-1 h-11 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-sm font-semibold"
+            >
+              ยกเลิก
+            </button>
+            <button
+              type="submit"
+              form="car-form"
+              disabled={isSaving}
+              className="flex-1 h-11 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-sm font-semibold shadow-md shadow-primary-500/20 disabled:opacity-50"
+            >
+              {isSaving ? 'กำลังบันทึก...' : editingCar ? 'บันทึกการแก้ไข' : 'เพิ่มรถยนต์'}
+            </button>
+          </div>
+        }
+      >
+        <form id="car-form" onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+          {/* Image picker */}
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleFileChange}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="w-full h-40 rounded-2xl border-2 border-dashed border-slate-200 dark:border-slate-700 hover:border-primary-400 bg-slate-50 dark:bg-slate-800/60 overflow-hidden flex flex-col items-center justify-center relative group transition-colors"
+          >
+            {previewUrl ? (
+              <>
+                <img src={previewUrl} alt="ตัวอย่างรูปรถ" className="w-full h-full object-cover" />
+                <div className="absolute inset-0 bg-slate-950/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-xs font-semibold gap-2">
+                  <Camera size={16} />
+                  เปลี่ยนรูปภาพ
+                </div>
+              </>
+            ) : (
+              <div className="text-center text-slate-500 dark:text-slate-400">
+                <Camera size={28} className="mx-auto mb-2 text-primary-500" />
+                <p className="text-sm font-semibold">คลิกเพื่ออัปโหลดรูปรถ</p>
+                <p className="text-xs text-slate-400 mt-0.5">รองรับ JPG, PNG, WebP (ไม่บังคับ)</p>
+              </div>
+            )}
+          </button>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                ยี่ห้อรถ *
+              </label>
+              <input
+                type="text"
+                required
+                placeholder="เช่น Toyota, Honda"
+                value={form.brand}
+                onChange={(e) => setForm((f) => ({ ...f, brand: e.target.value }))}
+                className="w-full h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:ring-2 focus:ring-primary-500 outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                รุ่นรถ *
+              </label>
+              <input
+                type="text"
+                required
+                placeholder="เช่น Yaris Cross, Civic"
+                value={form.model}
+                onChange={(e) => setForm((f) => ({ ...f, model: e.target.value }))}
+                className="w-full h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:ring-2 focus:ring-primary-500 outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                ทะเบียนรถ *
+              </label>
+              <input
+                type="text"
+                required
+                placeholder="เช่น 1กข 1234 กทม"
+                value={form.plate_number}
+                onChange={(e) => setForm((f) => ({ ...f, plate_number: e.target.value }))}
+                className="w-full h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:ring-2 focus:ring-primary-500 outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                เลขไมล์ปัจจุบัน (กม.)
+              </label>
+              <input
+                type="number"
+                min="0"
+                placeholder="เช่น 45000"
+                value={form.mileage}
+                onChange={(e) => setForm((f) => ({ ...f, mileage: e.target.value }))}
+                className="w-full h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:ring-2 focus:ring-primary-500 outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                ปีผลิต (ค.ศ.)
+              </label>
+              <input
+                type="number"
+                min="1970"
+                max={new Date().getFullYear() + 1}
+                placeholder="2023"
+                value={form.year}
+                onChange={(e) => setForm((f) => ({ ...f, year: e.target.value }))}
+                className="w-full h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:ring-2 focus:ring-primary-500 outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                สีรถ
+              </label>
+              <input
+                type="text"
+                placeholder="เช่น ขาวมุก, เทา"
+                value={form.color}
+                onChange={(e) => setForm((f) => ({ ...f, color: e.target.value }))}
+                className="w-full h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:ring-2 focus:ring-primary-500 outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+            <p className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-3">
+              ภาษีและประกันภัย (ไม่บังคับ)
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                  วันหมดอายุภาษี/พ.ร.บ.
+                </label>
+                <input
+                  type="date"
+                  value={form.tax_expiry_date}
+                  onChange={(e) => setForm((f) => ({ ...f, tax_expiry_date: e.target.value }))}
+                  className="w-full h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:ring-2 focus:ring-primary-500 outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                  วันหมดอายุประกันภัย
+                </label>
+                <input
+                  type="date"
+                  value={form.insurance_expiry_date}
+                  onChange={(e) => setForm((f) => ({ ...f, insurance_expiry_date: e.target.value }))}
+                  className="w-full h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:ring-2 focus:ring-primary-500 outline-none"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                  บริษัทประกันภัย
+                </label>
+                <input
+                  type="text"
+                  placeholder="เช่น วิริยะประกันภัย, กรุงเทพประกันภัย"
+                  value={form.insurance_company}
+                  onChange={(e) => setForm((f) => ({ ...f, insurance_company: e.target.value }))}
+                  className="w-full h-11 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:ring-2 focus:ring-primary-500 outline-none"
+                />
+              </div>
+            </div>
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        isOpen={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => void handleConfirmDelete()}
+        title="ยืนยันการลบรถยนต์"
+        description={
+          deleteTarget
+            ? `คุณต้องการลบ "${deleteTarget.brand} ${deleteTarget.model} (${deleteTarget.plate_number})" และข้อมูลที่เกี่ยวข้องทั้งหมดหรือไม่?`
+            : ''
+        }
+        isLoading={deleteCarMutation.isPending}
+      />
     </div>
   );
 }

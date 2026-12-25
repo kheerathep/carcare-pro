@@ -47,7 +47,7 @@ export default function Register() {
     try {
       setIsLoading(true);
       await handleGoogleAuth(true);
-    } catch (error) {
+    } catch {
       // error is already handled by toast in handleGoogleAuth
     } finally {
       setIsLoading(false);
@@ -106,8 +106,9 @@ export default function Register() {
       toast.success('สมัครสมาชิกสำเร็จ! กรุณาตรวจสอบอีเมลของคุณเพื่อยืนยันบัญชี', { duration: 5000 });
       navigate('/login', { replace: true });
 
-    } catch (error: any) {
-      toast.error(mapAuthErrorMessage(error.message, true));
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Unknown error';
+      toast.error(mapAuthErrorMessage(msg, true));
     } finally {
       setIsLoading(false);
     }

@@ -1,23 +1,73 @@
 @import "tailwindcss";
 
-/* บอก Tailwind v4 ให้ใช้ class .dark ในการ trigger dark mode */
 @variant dark (&:where(.dark, .dark *));
 
-/* คุณสามารถตั้งค่า Theme หรือ Custom Colors ของ v4 ได้ที่นี่เลย */
 @theme {
   --color-primary-50: #eff6ff;
+  --color-primary-100: #dbeafe;
+  --color-primary-200: #bfdbfe;
+  --color-primary-300: #93c5fd;
+  --color-primary-400: #60a5fa;
   --color-primary-500: #3b82f6;
   --color-primary-600: #2563eb;
-  /* เพิ่มฟอนต์ภาษาไทย */
-  --font-sans: 'Inter', 'Prompt', sans-serif; 
+  --color-primary-700: #1d4ed8;
+  --color-primary-800: #1e40af;
+  --color-primary-900: #1e3a8a;
+
+  --font-sans: 'Plus Jakarta Sans', 'Prompt', system-ui, -apple-system, sans-serif;
 }
 
-/* ตั้งค่าพื้นฐานสำหรับ Dark/Light mode */
 @layer base {
+  html {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
   body {
-    @apply bg-slate-50 text-slate-900 transition-colors duration-500;
+    @apply bg-[#f8fafc] text-slate-900 transition-colors duration-300;
   }
+
   .dark body {
-    @apply bg-slate-900 text-slate-50;
+    @apply bg-[#0b1120] text-slate-50;
   }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  @apply bg-slate-300/70 dark:bg-slate-700/70 rounded-full;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  @apply bg-slate-400 dark:bg-slate-600;
 }

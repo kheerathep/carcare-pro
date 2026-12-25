@@ -1,26 +1,37 @@
 import { useState, useRef, useEffect } from 'react';
-import { Menu, Bell, Sun, Moon, AlertTriangle, CheckCircle, Info, Wrench } from 'lucide-react';
+import {
+  AlertTriangle,
+  Bell,
+  CheckCheck,
+  CheckCircle,
+  Info,
+  Menu,
+  Moon,
+  Sun,
+  Wrench,
+} from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { formatDistanceToNow } from 'date-fns';
-import { th } from 'date-fns/locale';
 import { useAppStore } from '../../store/useAppStore';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useNotificationStore } from '../../store/useNotificationStore';
+import { formatRelativeTime, getUserDisplayName } from '../../utils/formatters';
 
 function getPageTitle(pathname: string) {
-  if (pathname.startsWith('/my-cars/')) {
-    return 'รายละเอียดรถยนต์';
-  }
+  if (pathname.startsWith('/my-cars/')) return 'รายละเอียดรถยนต์';
 
   switch (pathname) {
     case '/my-cars':
       return 'รถของฉัน';
     case '/repairs':
       return 'บันทึกการซ่อม';
+    case '/appointments':
+      return 'ตารางนัดหมาย';
+    case '/analytics':
+      return 'สถิติและวิเคราะห์';
     case '/notifications':
       return 'ศูนย์การแจ้งเตือน';
     case '/settings':
-      return 'การตั้งค่า';
+      return 'ตั้งค่าระบบ';
     case '/dashboard':
     default:
       return 'ภาพรวมแดชบอร์ด';
@@ -31,11 +42,10 @@ export default function Header() {
   const { theme, toggleTheme, toggleSidebar } = useAppStore();
   const location = useLocation();
   const navigate = useNavigate();
-  const session = useAuthStore((state) => state.session); // 🔥 2. ดึง session มาใช้
+  const session = useAuthStore((state) => state.session);
+  const { notifications, unreadCount, markAsRead, markAllAsRead } = useNotificationStore();
 
-  const { notifications, unreadCount, markAsRead } = useNotificationStore();
-  const recentNotifications = notifications.slice(0, 5); // Show top 5 in dropdown
-
+  const recentNotifications = notifications.slice(0, 5);
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
   const notificationRef = useRef<HTMLDivElement>(null);
 
@@ -45,128 +55,182 @@ export default function Header() {
         setIsNotificationOpen(false);
       }
     }
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // 🔥 3. ดึงอีเมลมาโชว์ (ตัดเอาแค่ชื่อหน้า @ ถ้าไม่มีชื่อจริง)
-  const userEmail = session?.user?.email || 'ผู้ใช้งาน';
-  const displayName = userEmail.split('@')[0];
+  const user = session?.user;
+  const displayName = getUserDisplayName(user);
+  const avatarUrl =
+    typeof user?.user_metadata?.avatar_url === 'string' ? user.user_metadata.avatar_url : null;
   const pageTitle = getPageTitle(location.pathname);
 
   return (
-    <header className="flex items-center justify-between px-4 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md sticky top-0 z-30">
-      <div className="flex items-center gap-4">
-        <button onClick={toggleSidebar} className="md:hidden text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors">
-          <Menu size={24} />
+    <header className="flex items-center justify-between px-4 sm:px-6 lg:px-8 h-16 border-b border-slate-200/80 dark:border-slate-800 bg-white/85 dark:bg-[#0f172a]/85 backdrop-blur-lg sticky top-0 z-30 shrink-0">
+      <div className="flex items-center gap-3 min-w-0">
+        <button
+          type="button"
+          onClick={toggleSidebar}
+          aria-label="เปิดเมนู"
+          className="md:hidden p-2 -ml-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+        >
+          <Menu size={22} />
         </button>
-        <h2 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">{pageTitle}</h2>
+        <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white tracking-tight truncate">
+          {pageTitle}
+        </h2>
       </div>
 
-      <div className="flex items-center gap-2 sm:gap-4">
+      <div className="flex items-center gap-1.5 sm:gap-2.5">
         <button
+          type="button"
           onClick={toggleTheme}
-          className="p-2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-          title="สลับโหมดหน้าจอ"
+          aria-label="สลับโหมดหน้าจอ"
+          title={theme === 'dark' ? 'เปลี่ยนเป็นโหมดสว่าง' : 'เปลี่ยนเป็นโหมดกลางคืน'}
+          className="p-2.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
         >
-          {theme === 'dark' ? <Sun size={20} /> : <Moon size={20} />}
+          {theme === 'dark' ? <Sun size={19} /> : <Moon size={19} />}
         </button>
 
         <div className="relative" ref={notificationRef}>
           <button
-            onClick={() => setIsNotificationOpen(!isNotificationOpen)}
-            className={`relative p-2 rounded-full transition-colors ${isNotificationOpen
-              ? 'bg-primary-50 text-primary-600 dark:bg-primary-900/30 dark:text-primary-400'
-              : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
+            type="button"
+            onClick={() => setIsNotificationOpen((prev) => !prev)}
+            aria-label="การแจ้งเตือน"
+            className={`relative p-2.5 rounded-xl transition-colors ${
+              isNotificationOpen
+                ? 'bg-primary-50 text-primary-600 dark:bg-primary-500/15 dark:text-primary-400'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
           >
-            <Bell size={20} />
-            {unreadCount > 0 && (
-              <span className="absolute top-1.5 right-1.5 h-2.5 w-2.5 bg-red-500 rounded-full border-2 border-white dark:border-slate-900 animate-pulse"></span>
-            )}
+            <Bell size={19} />
+            {unreadCount > 0 ? (
+              <span className="absolute top-1.5 right-1.5 min-w-4 h-4 px-1 bg-rose-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center ring-2 ring-white dark:ring-[#0f172a]">
+                {unreadCount > 9 ? '9+' : unreadCount}
+              </span>
+            ) : null}
           </button>
 
-          {/* Dropdown Panel */}
-          {isNotificationOpen && (
-            <div className="absolute right-0 mt-3 w-[320px] sm:w-[380px] bg-white dark:bg-slate-800 rounded-2xl shadow-xl shadow-slate-200/50 dark:shadow-black/50 border border-slate-100 dark:border-slate-700 overflow-hidden z-50 animate-[fadeIn_0.2s_ease-out]">
-              <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-700 flex items-center justify-between bg-slate-50/50 dark:bg-slate-800/80">
-                <h3 className="font-bold text-slate-900 dark:text-white text-base">การแจ้งเตือน</h3>
-                {unreadCount > 0 && (
-                  <span className="bg-red-100 dark:bg-red-500/20 text-red-600 dark:text-red-400 text-xs font-bold px-2.5 py-1 rounded-full border border-red-200 dark:border-red-500/20">
-                    {unreadCount} ใหม่
-                  </span>
-                )}
+          {isNotificationOpen ? (
+            <div className="absolute right-0 mt-2.5 w-[310px] sm:w-[370px] bg-white dark:bg-slate-900 rounded-2xl shadow-xl shadow-slate-900/10 dark:shadow-black/50 border border-slate-200/80 dark:border-slate-800 overflow-hidden z-50 animate-[fadeIn_0.15s_ease-out]">
+              <div className="px-4 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/70 dark:bg-slate-900">
+                <div className="flex items-center gap-2">
+                  <h3 className="font-bold text-slate-900 dark:text-white text-sm">การแจ้งเตือน</h3>
+                  {unreadCount > 0 ? (
+                    <span className="bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400 text-[11px] font-bold px-2 py-0.5 rounded-full">
+                      {unreadCount} ใหม่
+                    </span>
+                  ) : null}
+                </div>
+                {unreadCount > 0 && user?.id ? (
+                  <button
+                    type="button"
+                    onClick={() => void markAllAsRead(user.id)}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-primary-600 dark:text-primary-400 hover:underline"
+                  >
+                    <CheckCheck size={14} />
+                    อ่านทั้งหมด
+                  </button>
+                ) : null}
               </div>
 
-              <div className="max-h-[360px] overflow-y-auto custom-scrollbar">
+              <div className="max-h-[340px] overflow-y-auto custom-scrollbar divide-y divide-slate-100 dark:divide-slate-800/70">
                 {recentNotifications.length > 0 ? (
                   recentNotifications.map((notif) => {
                     let Icon = Info;
-                    let iconColor = 'text-blue-500 bg-blue-50 dark:bg-blue-500/10';
-                    let highlightColor = 'bg-blue-500';
+                    let iconColor = 'text-blue-600 bg-blue-50 dark:bg-blue-500/15 dark:text-blue-400';
 
-                    if (notif.type === 'urgent') { Icon = AlertTriangle; iconColor = 'text-red-500 bg-red-50 dark:bg-red-500/10'; highlightColor = 'bg-red-500'; }
-                    else if (notif.type === 'warning') { Icon = AlertTriangle; iconColor = 'text-orange-500 bg-orange-50 dark:bg-orange-500/10'; highlightColor = 'bg-orange-500'; }
-                    else if (notif.type === 'maintenance') { Icon = Wrench; iconColor = 'text-emerald-500 bg-emerald-50 dark:bg-emerald-500/10'; highlightColor = 'bg-emerald-500'; }
-                    else if (notif.type === 'system') { Icon = CheckCircle; iconColor = 'text-slate-500 bg-slate-100 dark:bg-slate-500/10'; highlightColor = 'bg-slate-500'; }
+                    if (notif.type === 'urgent') {
+                      Icon = AlertTriangle;
+                      iconColor = 'text-rose-600 bg-rose-50 dark:bg-rose-500/15 dark:text-rose-400';
+                    } else if (notif.type === 'warning') {
+                      Icon = AlertTriangle;
+                      iconColor = 'text-amber-600 bg-amber-50 dark:bg-amber-500/15 dark:text-amber-400';
+                    } else if (notif.type === 'maintenance') {
+                      Icon = Wrench;
+                      iconColor = 'text-emerald-600 bg-emerald-50 dark:bg-emerald-500/15 dark:text-emerald-400';
+                    } else if (notif.type === 'system') {
+                      Icon = CheckCircle;
+                      iconColor = 'text-slate-600 bg-slate-100 dark:bg-slate-800 dark:text-slate-300';
+                    }
 
                     return (
-                      <div
+                      <button
+                        type="button"
                         key={notif.id}
                         onClick={() => {
-                          if (!notif.is_read) markAsRead(notif.id);
-                          navigate('/notifications');
+                          if (!notif.is_read) void markAsRead(notif.id);
+                          navigate(notif.related_car_id ? `/my-cars/${notif.related_car_id}` : '/notifications');
                           setIsNotificationOpen(false);
                         }}
-                        className={`px-5 py-4 border-b border-slate-50 dark:border-slate-700/50 flex gap-4 hover:bg-slate-50 dark:hover:bg-slate-700/30 cursor-pointer transition-colors group relative ${notif.is_read ? 'opacity-70' : ''}`}
+                        className={`w-full text-left px-4 py-3.5 flex gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors ${
+                          notif.is_read ? 'opacity-65' : 'bg-primary-50/30 dark:bg-primary-500/[0.04]'
+                        }`}
                       >
-                        {!notif.is_read && <div className={`absolute left-0 top-0 bottom-0 w-1 rounded-r-sm ${highlightColor}`}></div>}
-                        <div className={`h-10 w-10 flex items-center justify-center shrink-0 rounded-full ${iconColor}`}>
-                          <Icon size={20} />
+                        <div className={`h-9 w-9 flex items-center justify-center shrink-0 rounded-xl ${iconColor}`}>
+                          <Icon size={17} />
                         </div>
                         <div className="flex-1 min-w-0">
-                          <p className="text-sm font-bold text-slate-900 dark:text-white truncate group-hover:text-primary-600 dark:group-hover:text-primary-400">{notif.title}</p>
-                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2 leading-relaxed">{notif.message}</p>
-                          <p className={`text-[10px] mt-2 ${!notif.is_read ? 'font-semibold text-primary-600 dark:text-primary-400' : 'font-medium text-slate-400'}`}>
-                            {formatDistanceToNow(new Date(notif.created_at), { addSuffix: true, locale: th })}
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                              {notif.title}
+                            </p>
+                            {!notif.is_read ? (
+                              <span className="w-2 h-2 rounded-full bg-primary-600 shrink-0 mt-1.5" />
+                            ) : null}
+                          </div>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2 leading-relaxed">
+                            {notif.message}
+                          </p>
+                          <p className="text-[11px] mt-1.5 text-slate-400 dark:text-slate-500">
+                            {formatRelativeTime(notif.created_at)}
                           </p>
                         </div>
-                      </div>
+                      </button>
                     );
                   })
                 ) : (
-                  <div className="py-8 text-center text-sm text-slate-500 dark:text-slate-400">
-                    ไม่มีการแจ้งเตือน
+                  <div className="py-10 text-center text-sm text-slate-400 dark:text-slate-500">
+                    ยังไม่มีการแจ้งเตือน
                   </div>
                 )}
               </div>
 
-              <div className="p-3 border-t border-slate-100 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/80">
+              <div className="p-2.5 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900">
                 <button
-                  onClick={() => { navigate('/notifications'); setIsNotificationOpen(false); }}
-                  className="w-full py-2.5 text-sm font-bold text-primary-600 dark:text-primary-400 hover:text-primary-700 dark:hover:text-primary-300 hover:bg-primary-50 dark:hover:bg-primary-900/40 rounded-xl transition-all text-center"
+                  type="button"
+                  onClick={() => {
+                    navigate('/notifications');
+                    setIsNotificationOpen(false);
+                  }}
+                  className="w-full py-2 text-xs font-semibold text-primary-600 dark:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-500/10 rounded-xl transition-colors"
                 >
                   ดูการแจ้งเตือนทั้งหมด
                 </button>
               </div>
             </div>
-          )}
+          ) : null}
         </div>
 
-        <div className="flex items-center gap-3 pl-2 sm:pl-4 border-l border-slate-200 dark:border-slate-700">
+        <button
+          type="button"
+          onClick={() => navigate('/settings')}
+          className="flex items-center gap-2.5 pl-2.5 sm:pl-3.5 ml-1 border-l border-slate-200 dark:border-slate-800 hover:opacity-85 transition-opacity"
+        >
           <div className="text-right hidden sm:block">
-            {/* 🔥 4. เปลี่ยนชื่อตรงนี้ */}
-            <p className="text-sm font-medium text-slate-900 dark:text-white">{displayName}</p>
-            <p className="text-xs text-slate-500 dark:text-slate-400">เจ้าของรถทั่วไป</p>
+            <p className="text-sm font-semibold text-slate-900 dark:text-white leading-tight max-w-[140px] truncate">
+              {displayName}
+            </p>
+            <p className="text-[11px] text-slate-400 dark:text-slate-500">เจ้าของรถ</p>
           </div>
-          <div className="h-9 w-9 sm:h-10 sm:w-10 rounded-full overflow-hidden bg-slate-200 dark:bg-slate-700 bg-cover bg-center ring-2 ring-slate-200 dark:ring-slate-700 flex items-center justify-center text-slate-500 font-bold uppercase shrink-0">
-            {session?.user?.user_metadata?.avatar_url ? (
-              <img src={session.user.user_metadata.avatar_url} alt="Profile" className="h-full w-full object-cover" />
+          <div className="h-9 w-9 rounded-full overflow-hidden bg-gradient-to-tr from-primary-600 to-sky-400 ring-2 ring-slate-200/80 dark:ring-slate-700 flex items-center justify-center text-white text-xs font-bold uppercase shrink-0">
+            {avatarUrl ? (
+              <img src={avatarUrl} alt="โปรไฟล์" className="h-full w-full object-cover" />
             ) : (
-              displayName.charAt(0)
+              displayName.slice(0, 2)
             )}
           </div>
-        </div>
+        </button>
       </div>
     </header>
   );

@@ -5,7 +5,15 @@ import toast from 'react-hot-toast';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../store/useAuthStore';
 import { useAppStore } from '../store/useAppStore';
-import { getProfilePinHash, getStoredPinHash, hashPin, isValidPin, setStoredPinHash } from '../utils/pin';
+import {
+  getProfilePinHash,
+  getStoredPinHash,
+  hashPinForUser,
+  isValidPin,
+  saveProfilePinHash,
+  setStoredPinHash,
+  verifyPinHash,
+} from '../utils/pin';
 import { usePinKeypad } from '../hooks/usePinKeypad';
 
 export default function LoginPin() {
@@ -63,12 +71,18 @@ export default function LoginPin() {
         return;
       }
 
-      const enteredPinHash = await hashPin(pin);
+      const { valid, needsUpgrade } = await verifyPinHash(activeUser.id, pin, pinHashForVerification);
 
-      if (enteredPinHash !== pinHashForVerification) {
+      if (!valid) {
         toast.error('รหัส PIN ไม่ถูกต้อง');
         setPin('');
         return;
+      }
+
+      if (needsUpgrade) {
+        const upgradedHash = await hashPinForUser(activeUser.id, pin);
+        await saveProfilePinHash(activeUser.id, upgradedHash);
+        setStoredPinHash(activeUser.id, upgradedHash);
       }
 
       setPinVerified(true);
@@ -247,7 +261,7 @@ export default function LoginPin() {
       </main>
 
       <footer className="p-6 text-center text-slate-500 dark:text-slate-600 text-xs">
-        <p>© 2024 CarCare Pro. All rights reserved.</p>
+        <p>© 2026 CarCare Pro. All rights reserved.</p>
       </footer>
     </div>
   );

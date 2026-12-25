@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { supabase } from '../lib/supabase';
-import { Menu, EyeOff, Eye, Sun, Moon } from 'lucide-react';
+import { EyeOff, Eye, Sun, Moon } from 'lucide-react';
 import Logo from '../components/ui/Logo';
 import toast from 'react-hot-toast';
 import { Link, useNavigate } from 'react-router-dom';
@@ -87,9 +87,13 @@ export default function Login() {
           {theme === 'dark' ? <Sun size={20} /> : <Moon size={20} />}
         </button>
 
-        {/* เมนูมือถือ */}
         <div className="md:hidden text-slate-900 dark:text-white ml-2">
-          <Menu size={24} />
+          <Link
+            to="/register"
+            className="inline-flex items-center justify-center rounded-lg h-9 px-3 bg-primary-600 hover:bg-primary-700 text-white text-xs font-bold"
+          >
+            สมัครสมาชิก
+          </Link>
         </div>
       </header>
 

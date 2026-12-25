@@ -44,8 +44,9 @@ export default function ForgotPassword() {
       setStep(2);
       setCountdown(60);
       toast.success('ส่งลิงก์รีเซ็ตรหัสผ่านสำเร็จ!');
-    } catch (error: any) {
-      toast.error(error.message || 'เกิดข้อผิดพลาดในการส่งอีเมล');
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'เกิดข้อผิดพลาดในการส่งอีเมล';
+      toast.error(msg);
     } finally {
       setIsLoading(false);
     }

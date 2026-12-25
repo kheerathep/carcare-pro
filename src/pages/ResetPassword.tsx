@@ -5,10 +5,12 @@ import Logo from '../components/ui/Logo';
 import toast from 'react-hot-toast';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAppStore } from '../store/useAppStore';
+import { useAuthStore } from '../store/useAuthStore';
 
 export default function ResetPassword() {
   const navigate = useNavigate();
   const { theme, toggleTheme } = useAppStore();
+  const clearRecoverySession = useAuthStore((state) => state.clearRecoverySession);
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -72,10 +74,12 @@ export default function ResetPassword() {
 
       if (error) throw error;
 
+      clearRecoverySession();
       toast.success('เปลี่ยนรหัสผ่านสำเร็จ');
-      navigate('/login');
-    } catch (error: any) {
-      toast.error(error.message || 'เกิดข้อผิดพลาดในการเปลี่ยนรหัสผ่าน');
+      navigate('/login-pin', { replace: true });
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'เกิดข้อผิดพลาดในการเปลี่ยนรหัสผ่าน';
+      toast.error(msg);
     } finally {
       setIsLoading(false);
     }
